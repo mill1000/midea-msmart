@@ -104,6 +104,42 @@ class TestUpdateStateFromResponse(unittest.TestCase):
         self.assertEqual(device.fan_speed, AC.FanSpeed.AUTO)
         self.assertEqual(device.swing_mode, AC.SwingMode.VERTICAL)
 
+    def test_timer_properties(self) -> None:
+        """Test the timer property getters/setters and their clamping."""
+        device = AC(0, 0, 0)
+
+        # Default disabled
+        self.assertEqual(device.on_timer, 0)
+        self.assertEqual(device.off_timer, 0)
+
+        device.on_timer = 90
+        device.off_timer = 30
+        self.assertEqual(device.on_timer, 90)
+        self.assertEqual(device.off_timer, 30)
+
+        # Negative values are clamped to 0 (disabled)
+        device.on_timer = -10
+        self.assertEqual(device.on_timer, 0)
+
+        # Values above 24 hours are clamped
+        device.off_timer = 99999
+        self.assertEqual(device.off_timer, 24 * 60)
+
+    def test_timer_state_response(self) -> None:
+        """Test that timer state from a response is reflected on the device."""
+        # Raw state response with power-on 90 min and power-off 30 min timers
+        TEST_RESPONSE = bytearray.fromhex(
+            "c00181668682ff3c0000006156050036000000000000004a")
+
+        with memoryview(bytes(TEST_RESPONSE)) as mv_payload:
+            resp = StateResponse(mv_payload)
+
+        device = AC(0, 0, 0)
+        device._update_state(resp)
+
+        self.assertEqual(device.on_timer, 90)
+        self.assertEqual(device.off_timer, 30)
+
     def test_properties_response(self) -> None:
         """Test parsing of PropertiesResponse into device state."""
         # https://github.com/mill1000/midea-ac-py/issues/60#issuecomment-1936976587
@@ -1079,6 +1115,41 @@ class TestRefresh(unittest.IsolatedAsyncioTestCase):
 
             self.assertTrue(any(isinstance(cmd, GetPropertiesCommand)
                             for cmd in commands))
+
+
+class TestApplyTimers(unittest.IsolatedAsyncioTestCase):
+    # pylint: disable=protected-access
+
+    async def test_timer_valid_only_when_changed(self) -> None:
+        """Test that only a timer change marks the timers valid."""
+        device = AC(0, 0, 0)
+        with patch.object(device, "_send_commands_get_responses", return_value=[]) as send:
+            # Set, unrelated change, clear, unrelated change
+            for name, value, expected in (
+                    ("off_timer", 60, True), ("target_temperature", 22, False),
+                    ("off_timer", 0, True), ("target_temperature", 23, False)):
+                setattr(device, name, value)
+                await device.apply()
+                cmd = send.call_args.args[0]
+                self.assertEqual(cmd.timer_valid, expected, msg=name)
+
+    async def test_timer_set_during_apply(self) -> None:
+        """Test that a timer set while a command is in flight is still sent."""
+        device = AC(0, 0, 0)
+        sent = []
+
+        async def send(cmd) -> list:
+            sent.append((cmd.on_timer, cmd.off_timer, cmd.timer_valid))
+            if len(sent) == 1:
+                device.off_timer = 30
+            return []
+
+        device.on_timer = 90
+        with patch.object(device, "_send_commands_get_responses", send):
+            await device.apply()
+            await device.apply()
+
+        self.assertEqual(sent, [(90, 0, True), (90, 30, True)])
 
 
 class TestSendCommandGetResponse(unittest.IsolatedAsyncioTestCase):
