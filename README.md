@@ -157,9 +157,10 @@ usage: msmart-ng [-h] [-v] {discover,query,control,download} ...
 * If a cloud connection can not be made, try using a credentials from a different region with the `--region` argument or manually specifying a NetHome Plus account.
 
 ## Ecosystem
-These projects are utilizing msmart-ng.
+These projects utilize or complement msmart-ng.
 * [mill1000/midea-ac-py](https://github.com/mill1000/midea-ac-py) - Home Assistant Integration
 * [sidey79/midea-mqtt](https://github.com/sidey79/midea-mqtt) - MQTT Bridge
+* [tabascoz/midea-sst-emulator](https://github.com/tabascoz/midea-sst-emulator) - Emulate the Midea cloud protocol to keep devices online without phoning home.
 
 ## Gratitude
 This project is a fork of [mac-zhou/midea-msmart](https://github.com/mac-zhou/midea-msmart), and builds upon the work of
