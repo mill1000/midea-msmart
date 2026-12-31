@@ -9,7 +9,7 @@ from msmart.const import DeviceType
 from msmart.frame import InvalidFrameException
 from msmart.utils import CapabilityManager, MideaIntEnum
 
-from .command import (Command, ControlCommand, ControlId,
+from .command import (Command, ControlCommand, ControlId, ControlResponse,
                       InvalidResponseException, QueryCommand, QueryResponse,
                       Response)
 
@@ -215,6 +215,68 @@ class CommercialAirConditioner(Device):
 
             self._aux_mode = cast(self.AuxHeatMode,
                                   self.AuxHeatMode.get_from_value(res.aux_mode))
+
+        elif isinstance(res, ControlResponse):
+            _LOGGER.debug("Control response payload from device %s: %s",
+                          self.id, res)
+
+            # Update state from each control present in the response.
+            # Controls without a device attribute (e.g. wind sense, beep,
+            # display) are ignored.
+            if (value := res.get_control_state(ControlId.POWER)) is not None:
+                self._power_state = bool(value)
+
+            if (value := res.get_control_state(
+                    ControlId.TARGET_TEMPERATURE)) is not None:
+                self._target_temperature = float(value)
+
+            if (value := res.get_control_state(
+                    ControlId.TEMPERATURE_UNIT)) is not None:
+                self._fahrenheit = bool(value)
+
+            if (value := res.get_control_state(
+                    ControlId.TARGET_HUMIDITY)) is not None:
+                self._target_humidity = int(value)
+
+            if (value := res.get_control_state(ControlId.MODE)) is not None:
+                self._operational_mode = cast(
+                    self.OperationalMode,
+                    self.OperationalMode.get_from_value(value))
+
+            if (value := res.get_control_state(
+                    ControlId.FAN_SPEED)) is not None:
+                self._fan_speed = cast(
+                    self.FanSpeed, self.FanSpeed.get_from_value(value))
+
+            if (value := res.get_control_state(
+                    ControlId.VERT_SWING_ANGLE)) is not None:
+                self._vertical_swing_angle = cast(
+                    self.SwingAngle, self.SwingAngle.get_from_value(value))
+
+            if (value := res.get_control_state(
+                    ControlId.HORZ_SWING_ANGLE)) is not None:
+                self._horizontal_swing_angle = cast(
+                    self.SwingAngle, self.SwingAngle.get_from_value(value))
+
+            if (value := res.get_control_state(ControlId.ECO)) is not None:
+                self._eco = bool(value)
+
+            if (value := res.get_control_state(ControlId.SILENT)) is not None:
+                self._silent = bool(value)
+
+            if (value := res.get_control_state(ControlId.SLEEP)) is not None:
+                self._sleep = bool(value)
+
+            if (value := res.get_control_state(
+                    ControlId.PURIFIER)) is not None:
+                self._purifier = cast(
+                    self.PurifierMode,
+                    self.PurifierMode.get_from_value(value))
+
+            if (value := res.get_control_state(
+                    ControlId.AUX_MODE)) is not None:
+                self._aux_mode = cast(
+                    self.AuxHeatMode, self.AuxHeatMode.get_from_value(value))
 
         else:
             _LOGGER.debug("Ignored unknown response from device %s: %s",
