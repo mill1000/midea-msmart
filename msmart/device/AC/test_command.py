@@ -62,6 +62,85 @@ class TestCommand(unittest.TestCase):
         self.assertEqual(frame[9], FrameType.QUERY)
 
 
+class TestSetStateCommand(unittest.TestCase):
+    """Test building of set state commands, focused on timer encoding."""
+
+    def test_encode_timer(self) -> None:
+        """Test relative timer minute-to-byte encoding."""
+        # Disabled
+        self.assertEqual(SetStateCommand._encode_timer(0), (0x7F, 0))
+        self.assertEqual(SetStateCommand._encode_timer(-5), (0x7F, 0))
+
+        # Whole quarter-hour values have no remainder
+        self.assertEqual(SetStateCommand._encode_timer(30), (0x82, 0))
+        self.assertEqual(SetStateCommand._encode_timer(90), (0x86, 0))
+
+        # Sub-15-minute remainder is returned separately
+        self.assertEqual(SetStateCommand._encode_timer(77), (0x85, 2))
+
+        # Values are clamped to 24 hours
+        self.assertEqual(SetStateCommand._encode_timer(99999), (0xE0, 0))
+
+    def test_decode_timer(self) -> None:
+        """Test relative timer byte-to-minute decoding."""
+        # Disabled (enable bit not set)
+        self.assertEqual(StateResponse._decode_timer(0x7F, 0), 0)
+        # Enabled but no time set
+        self.assertEqual(StateResponse._decode_timer(0xFF, 0), 0)
+
+        # Inverse of encode (remainder is supplied as the stored 15-x nibble)
+        self.assertEqual(StateResponse._decode_timer(0x82, 15), 30)
+        self.assertEqual(StateResponse._decode_timer(0x86, 15), 90)
+        self.assertEqual(StateResponse._decode_timer(0x85, 13), 77)
+
+    def test_timer_matches_app(self) -> None:
+        """Test every timer value against the formulas used by the Midea app."""
+        for minutes in range(1, 24 * 60 + 1):
+            command = SetStateCommand()
+            command.on_timer = minutes
+            command.off_timer = 24 * 60 + 1 - minutes
+            body = command.tobytes()[10:-1]
+
+            for value, timer_byte, nibble in (
+                    (command.on_timer, body[4], body[6] >> 4),
+                    (command.off_timer, body[5], body[6] & 0xF)):
+                with self.subTest(minutes=value):
+                    # App encode: composeStandardSet
+                    self.assertEqual(timer_byte, 0x80 | value // 15)
+                    self.assertEqual(nibble, 15 - value % 15)
+                    # App decode: praser0xC0
+                    self.assertEqual(
+                        ((timer_byte & 0x7F) + 1) * 15 - nibble, value)
+                    self.assertEqual(
+                        StateResponse._decode_timer(timer_byte, nibble), value)
+
+    def test_tobytes_timer_valid(self) -> None:
+        """Test that the timer valid flag shares a byte with the fan speed."""
+        command = SetStateCommand()
+        command.fan_speed = 102
+        self.assertEqual(command.tobytes()[10:-1][3], 102)
+
+        command.timer_valid = True
+        self.assertEqual(command.tobytes()[10:-1][3], 0x80 | 102)
+
+    def test_tobytes_timers(self) -> None:
+        """Test that timers are encoded into the correct command body bytes."""
+        # Active timers: power-on 90 min, power-off 30 min
+        command = SetStateCommand()
+        command.on_timer = 90
+        command.off_timer = 30
+        body = command.tobytes()[10:-1]
+        self.assertEqual(body[4], 0x86)
+        self.assertEqual(body[5], 0x82)
+        self.assertEqual(body[6], 0xFF)
+
+        # Default (disabled) timers
+        command = SetStateCommand()
+        body = command.tobytes()[10:-1]
+        self.assertEqual(body[4], 0x7F)
+        self.assertEqual(body[5], 0x7F)
+
+
 class TestStateResponse(_TestResponseBase):
     """Test device state response messages."""
 
@@ -87,12 +166,44 @@ class TestStateResponse(_TestResponseBase):
         "aux_heat",
         "independent_aux_heat",
         "error_code",
+        "on_timer",
+        "off_timer",
     ]
 
     def _test_response(self, msg) -> StateResponse:
         resp = self._test_build_response(msg)
         self._test_check_attributes(resp, self.EXPECTED_ATTRS)
         return cast(StateResponse, resp)
+
+    def _build_with_timers(self, base: bytearray, on_byte: int, off_byte: int, minutes_byte: int) -> StateResponse:
+        """Build a StateResponse from a base payload with overridden timer bytes."""
+        payload = bytearray(base)
+        payload[4] = on_byte
+        payload[5] = off_byte
+        payload[6] = minutes_byte
+        with memoryview(bytes(payload)) as mv_payload:
+            return cast(StateResponse, StateResponse(mv_payload))
+
+    def test_timers(self) -> None:
+        """Test decoding of relative countdown timers."""
+        # Raw state response payload with disabled timers (bytes 4-6 = 7f 7f 00)
+        BASE = bytearray.fromhex(
+            "c00181667f7f003c0000006156050036000000000000004a")
+
+        # Disabled timers
+        resp = self._build_with_timers(BASE, 0x7F, 0x7F, 0x00)
+        self.assertEqual(resp.on_timer, 0)
+        self.assertEqual(resp.off_timer, 0)
+
+        # Power-on timer 90 min, power-off timer 30 min (no sub-15-minute remainder)
+        resp = self._build_with_timers(BASE, 0x86, 0x82, 0xFF)
+        self.assertEqual(resp.on_timer, 90)
+        self.assertEqual(resp.off_timer, 30)
+
+        # Power-on timer 77 min (2 minute remainder), power-off disabled
+        resp = self._build_with_timers(BASE, 0x85, 0x7F, 0xD0)
+        self.assertEqual(resp.on_timer, 77)
+        self.assertEqual(resp.off_timer, 0)
 
     def test_message_checksum(self) -> None:
         # https://github.com/mill1000/midea-ac-py/issues/11#issuecomment-1650647625
