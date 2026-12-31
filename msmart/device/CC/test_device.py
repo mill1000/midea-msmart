@@ -222,6 +222,32 @@ class TestUpdateStateFromResponse(unittest.TestCase):
             # Assert that expected mode matches
             self.assertEqual(device.purifier, value)
 
+    def test_control_response(self) -> None:
+        """Test parsing of ControlResponses into device state."""
+        # https://github.com/mill1000/midea-msmart/pull/233#issuecomment-3530709294
+        TEST_RESPONSE = bytes.fromhex(
+            "aa16cc0000000000000200000101ff00120102ff000007")
+
+        resp = Response.construct(TEST_RESPONSE)
+        self.assertEqual(type(resp), ControlResponse)
+
+        device = CC(0, 0, 0)
+        device._update_state(resp)
+
+        # Assert power and mode from the control response were applied
+        self.assertEqual(device.power_state, True)
+        self.assertEqual(device.operational_mode, CC.OperationalMode.COOL)
+
+        # Fan speed L3 and target temperature 24.0 from a second response
+        payload = bytes.fromhex("00150103ff00030180ff0000")
+        with memoryview(payload) as mv_payload:
+            resp = ControlResponse(mv_payload)
+
+        device._update_state(resp)
+
+        self.assertEqual(device.fan_speed, CC.FanSpeed.L3)
+        self.assertEqual(device.target_temperature, 24.0)
+
 
 class TestCapabilities(unittest.TestCase):
     """Test parsing of CapabilitiesResponse into device capabilities."""
