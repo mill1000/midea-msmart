@@ -190,8 +190,11 @@ class CommercialAirConditioner(Device):
             self._operational_mode = cast(
                 self.OperationalMode, self.OperationalMode.get_from_value(res.operational_mode))
 
-            self._fan_speed = cast(
-                self.FanSpeed, self.FanSpeed.get_from_value(res.fan_speed))
+            # CC devices report fan speed 0 when off or powering up.
+            # Keep the previous speed instead of logging an unknown enum.
+            if res.fan_speed:
+                self._fan_speed = cast(
+                    self.FanSpeed, self.FanSpeed.get_from_value(res.fan_speed))
 
             self._vertical_swing_angle = cast(
                 self.SwingAngle,
@@ -244,7 +247,7 @@ class CommercialAirConditioner(Device):
                     self.OperationalMode.get_from_value(value))
 
             if (value := res.get_control_state(
-                    ControlId.FAN_SPEED)) is not None:
+                    ControlId.FAN_SPEED)) is not None and value:
                 self._fan_speed = cast(
                     self.FanSpeed, self.FanSpeed.get_from_value(value))
 
