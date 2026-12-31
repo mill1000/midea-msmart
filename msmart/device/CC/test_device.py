@@ -248,6 +248,25 @@ class TestUpdateStateFromResponse(unittest.TestCase):
         self.assertEqual(device.fan_speed, CC.FanSpeed.L3)
         self.assertEqual(device.target_temperature, 24.0)
 
+    def test_fan_speed_zero_ignored(self) -> None:
+        """Test fan speed 0 from a query response is ignored."""
+        # https://github.com/mill1000/midea-msmart/issues/243
+        payload = bytes.fromhex(
+            "01fe00000043005000728c7e00ed00728c728c7e7e00010141ff010203000603010000000000000001000103010000000000000000000001000100010000000000000000000000000001000200000100000101000102ff02ff")
+        with memoryview(payload) as mv_payload:
+            resp = QueryResponse(mv_payload)
+
+        # Payload reports fan speed 0 (device off/powering up)
+        self.assertEqual(resp.fan_speed, 0)
+
+        device = CC(0, 0, 0)
+        device._fan_speed = CC.FanSpeed.L3
+        with self.assertNoLogs("msmart.utils", level="DEBUG"):
+            device._update_state(resp)
+
+        # Previous fan speed is kept, no "Unknown FanSpeed" log
+        self.assertEqual(device.fan_speed, CC.FanSpeed.L3)
+
 
 class TestCapabilities(unittest.TestCase):
     """Test parsing of CapabilitiesResponse into device capabilities."""
